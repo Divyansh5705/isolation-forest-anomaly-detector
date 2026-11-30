@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Isolation Forest Anomaly Detection Studio</title>
+  <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-content">
+      <div>
+        <h1>Isolation Forest Anomaly Detection Studio</h1>
+        <p class="subtitle">Unsupervised Outlier Detection &amp; Real-Time Interactive Hyperparameter Tuning</p>
+      </div>
+      <button id="toggleGuideBtn" class="btn btn-outline" type="button">Quick Guide &amp; How It Works</button>
+    </div>
+  </header>
+
+  <section id="guidePanel" class="guide-panel hidden">
+    <div class="guide-grid">
+      <div class="guide-card">
+        <h3>1. Choose or Upload Data</h3>
+        <p>Select one of the built-in real-world datasets (Fraud, Industrial Sensors, Network Traffic) or upload any <code>.csv</code> file containing at least two numeric columns.</p>
+      </div>
+      <div class="guide-card">
+        <h3>2. Tune Hyperparameters</h3>
+        <p><strong>Contamination:</strong> Expected proportion of outliers in the dataset (0.5% to 50%).<br/>
+           <strong>Estimators:</strong> Number of random isolation trees in the ensemble (10 to 500).</p>
+      </div>
+      <div class="guide-card">
+        <h3>3. Inspect &amp; Export</h3>
+        <p>Switch X/Y axes dynamically, hover over points for severity &amp; decision scores, inspect top anomalies in the table, or download labeled results as CSV.</p>
+      </div>
+    </div>
+  </section>
+
+  <main class="dashboard-container">
+    <!-- Left Sidebar Controls -->
+    <aside class="sidebar">
+      <div class="panel">
+        <h2>Data Source</h2>
+        <div class="form-group">
+          <label for="sampleSelect">Built-in Example Datasets</label>
+          <select id="sampleSelect" class="form-control">
+            {% for key, info in sample_datasets.items() %}
+            <option value="{{ key }}">{{ info.title }}</option>
+            {% endfor %}
+            <option value="custom">-- Custom Uploaded CSV --</option>
+          </select>
+          <small id="sampleDesc" class="help-text"></small>
+        </div>
+
+        <div class="divider"><span>OR UPLOAD CSV</span></div>
+
+        <div class="form-group">
+          <label for="csvFileInput" class="file-dropzone" id="dropzone">
+            <span id="fileLabel">Click or drag &amp; drop a <strong>.csv</strong> file</span>
+            <input type="file" id="csvFileInput" accept=".csv" />
+          </label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Model Parameters</h2>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label for="contaminationSlider">Contamination</label>
+            <span id="contaminationVal" class="badge">0.05 (5.0%)</span>
+          </div>
+          <input type="range" id="contaminationSlider" min="0.01" max="0.35" step="0.005" value="0.05" />
+          <small class="help-text">Expected fraction of outliers in the data.</small>
+        </div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label for="estimatorsSlider">Number of Estimators</label>
+            <span id="estimatorsVal" class="badge">100 trees</span>
+          </div>
+          <input type="range" id="estimatorsSlider" min="10" max="500" step="10" value="100" />
+          <small class="help-text">More trees improve stability at slightly higher compute cost.</small>
+        </div>
+
+        <div class="form-group">
+          <label for="maxSamplesSelect">Max Samples per Tree</label>
+          <select id="maxSamplesSelect" class="form-control">
+            <option value="auto" selected>Auto (min(256, n_samples))</option>
+            <option value="64">64</option>
+            <option value="128">128</option>
+            <option value="256">256</option>
+            <option value="512">512</option>
+          </select>
+        </div>
+
+        <div class="button-row">
+          <button id="runBtn" class="btn btn-primary" type="button">Run Detection</button>
+          <button id="exportBtn" class="btn btn-secondary" type="button" disabled>Export Labeled CSV</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Visualization Axes</h2>
+        <div class="form-group">
+          <label for="xAxisSelect">X-Axis Feature</label>
+          <select id="xAxisSelect" class="form-control"></select>
+        </div>
+        <div class="form-group">
+          <label for="yAxisSelect">Y-Axis Feature</label>
+          <select id="yAxisSelect" class="form-control"></select>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Visualization & Analytics Area -->
+    <section class="main-content">
+      <div id="errorBanner" class="error-banner hidden"></div>
+
+      <!-- KPI Summary Cards -->
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Active Dataset</span>
+          <strong id="kpiDataset" class="kpi-value kpi-text">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Total Records</span>
+          <strong id="kpiTotal" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card kpi-anomaly">
+          <span class="kpi-label">Anomalies Detected</span>
+          <strong id="kpiAnomalies" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Outlier Rate</span>
+          <strong id="kpiRate" class="kpi-value">0.0%</strong>
+        </div>
+      </div>
+
+      <!-- Charts Grid -->
+      <div class="charts-grid">
+        <div class="panel chart-panel scatter-panel">
+          <div class="panel-header">
+            <h3>2D Feature Scatter &amp; Outlier Isolation</h3>
+            <span id="loadingIndicator" class="spinner hidden">Updating model...</span>
+          </div>
+          <div id="scatterPlot" class="plot-box"></div>
+        </div>
+
+        <div class="panel chart-panel hist-panel">
+          <div class="panel-header">
+            <h3>Anomaly Severity Score Distribution</h3>
+          </div>
+          <div id="scoreHistogram" class="plot-box"></div>
+        </div>
+      </div>
+
+      <!-- Top Detected Anomalies Table -->
+      <div class="panel table-panel">
+        <div class="panel-header">
+          <h3>Top Detected Anomalies (Ranked by Severity Score)</h3>
+          <span class="help-text">Showing top 15 highest-severity anomalies</span>
+        </div>
+        <div class="table-wrapper">
+          <table id="anomalyTable">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    window.SAMPLE_METADATA = {{ sample_datasets | tojson }};
+  </script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
